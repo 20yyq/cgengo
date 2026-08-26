@@ -1,7 +1,7 @@
 // @@
 // @ Author       : Eacher
 // @ Date         : 2026-08-22 09:31:09
-// @ LastEditTime : 2026-08-24 08:55:55
+// @ LastEditTime : 2026-08-25 09:45:09
 // @ LastEditors  : Eacher
 // @ --------------------------------------------------------------------------------<
 // @ Description  : Please edit a descrition about this file at here.
@@ -10,7 +10,6 @@
 package generate
 
 import (
-	"errors"
 	"fmt"
 	"go/ast"
 	"go/printer"
@@ -30,7 +29,7 @@ type _func struct {
 
 func (ptr *_func) init(path string) error {
 	file, err := os.OpenFile(fmt.Sprintf("%s%sfunc.go", path, string(os.PathSeparator)), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0766)
-	if err != nil && errors.Is(err, os.ErrExist) {
+	if err != nil {
 		return err
 	}
 	ptr.file, ptr.c = file, make(chan *ast.FuncDecl)

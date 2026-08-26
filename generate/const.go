@@ -1,7 +1,7 @@
 // @@
 // @ Author       : Eacher
 // @ Date         : 2026-08-22 09:31:09
-// @ LastEditTime : 2026-08-24 08:56:37
+// @ LastEditTime : 2026-08-26 14:16:56
 // @ LastEditors  : Eacher
 // @ --------------------------------------------------------------------------------<
 // @ Description  : Please edit a descrition about this file at here.
@@ -10,7 +10,6 @@
 package generate
 
 import (
-	"errors"
 	"fmt"
 	"go/ast"
 	"go/printer"
@@ -30,7 +29,7 @@ type _const struct {
 
 func (ptr *_const) init(path string) error {
 	file, err := os.OpenFile(fmt.Sprintf("%s%sconst.go", path, string(os.PathSeparator)), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0766)
-	if err != nil && errors.Is(err, os.ErrExist) {
+	if err != nil {
 		return err
 	}
 	ptr.file, ptr.c = file, make(chan *ast.GenDecl, 1)
@@ -55,13 +54,10 @@ func (ptr *_const) running() {
 }
 
 func (ptr *_const) push(t, c *ast.GenDecl) {
-	go func(t, c *ast.GenDecl) {
-		ptr.wg.Add(2)
+	ptr.wg.Go(func() {
 		ptr.c <- t
 		ptr.c <- c
-		ptr.wg.Done()
-		ptr.wg.Done()
-	}(t, c)
+	})
 }
 
 func (ptr *_const) close() {

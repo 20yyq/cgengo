@@ -1,7 +1,7 @@
 // @@
 // @ Author       : Eacher
 // @ Date         : 2026-08-17 15:14:28
-// @ LastEditTime : 2026-08-22 16:05:43
+// @ LastEditTime : 2026-08-25 09:07:27
 // @ LastEditors  : Eacher
 // @ --------------------------------------------------------------------------------<
 // @ Description  : Please edit a descrition about this file at here.
@@ -102,7 +102,7 @@ func (self *_generate) init() error {
 	if self.print {
 		return nil
 	}
-	pkpath, license := os.Getenv("PWD")+"/"+st.Name, viper.GetString("generator.packagelicense")
+	pkpath, license := os.Getenv("PWD")+string(os.PathSeparator)+st.Name, viper.GetString("generator.packagelicense")
 
 	_tpl, err := template.New("init").Funcs(funcMap).Parse(importC)
 	if err != nil {

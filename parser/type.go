@@ -1,7 +1,7 @@
 // @@
 // @ Author       : Eacher
 // @ Date         : 2026-08-18 11:37:12
-// @ LastEditTime : 2026-08-24 10:26:23
+// @ LastEditTime : 2026-08-26 16:16:59
 // @ LastEditors  : Eacher
 // @ --------------------------------------------------------------------------------<
 // @ Description  : Please edit a descrition about this file at here.
@@ -281,10 +281,10 @@ func _field_type(cname string, ccDec cc.Type, typedef *cc.Declarator, startN str
 	ident.Name = startN + ident.Name
 
 	var elt *ast.ArrayType
-	var expr ast.Expr
-	for _, v := range lens {
+	var expr ast.Expr = ident
+	for k, v := range lens {
 		_elt := &ast.ArrayType{Len: &ast.Ident{Name: strconv.Itoa(int(v))}}
-		if expr == nil {
+		if k == 0 {
 			expr = _elt
 		} else {
 			elt.Elt = _elt
@@ -293,8 +293,6 @@ func _field_type(cname string, ccDec cc.Type, typedef *cc.Declarator, startN str
 	}
 	if elt != nil {
 		elt.Elt = ident
-	} else {
-		expr = ident
 	}
 	return expr
 }
@@ -457,35 +455,28 @@ func (ptr *_func) params() error {
 		}
 		field = new(ast.Field)
 		field.Names = append(field.Names, ident)
-		ccDec, typedef, _startN, lens := typedefInfo(tptr)
+
+		var (
+			_startN string
+			lens    []int64
+		)
+		if list.ParameterDeclaration.Case == cc.ParameterDeclarationAbstract {
+			_startN, lens = absSlicePtr(list.ParameterDeclaration.AbstractDeclarator)
+		} else {
+			_startN, lens = decSlicePtr(list.ParameterDeclaration.Declarator)
+		}
+
+		ccDec, typedef, _, _ := typedefInfo(tptr)
 		cname, base := toBaseType(ccDec)
 		baseName := cname
-		if !base && typedef.Name() != "" {
-			cname = typedef.Name()
-		}
 		if tptr.Typedef() != nil && typedef.Name() == tptr.Typedef().Name() {
 			if !base {
 				baseName = typedef.Name()
 			}
-			lens = []int64{}
 			cname = baseName
 		}
-		startN := ""
-		_, typedef, startN, _ = typedefInfo(next.Type())
-		if !base {
-			if tptr.Typedef() != nil {
-				if tptr.Kind() == cc.Ptr {
-					_startN = startN[len(_startN):]
-					if typedef.Name() == tptr.Typedef().Name() {
-						startN = _startN
-					}
-				}
-			} else {
-				_startN = startN
-			}
-		} else {
-			_startN += startN
-		}
+		startN := _startN
+
 		field.Type = _field_type(baseName, ccDec, typedef, _startN, lens, k)
 		{
 			slice := ""

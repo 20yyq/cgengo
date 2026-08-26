@@ -1,7 +1,7 @@
 // @@
 // @ Author       : Eacher
 // @ Date         : 2026-08-18 15:09:22
-// @ LastEditTime : 2026-08-22 14:12:43
+// @ LastEditTime : 2026-08-26 16:11:46
 // @ LastEditors  : Eacher
 // @ --------------------------------------------------------------------------------<
 // @ Description  : Please edit a descrition about this file at here.
@@ -17,6 +17,8 @@ import (
 	"go/token"
 	"go/types"
 	"log/slog"
+	"slices"
+	"strconv"
 	"sync"
 
 	"github.com/spf13/cobra"
@@ -217,6 +219,60 @@ func findBaseType(ccDec cc.Type) *types.Basic {
 		base = types.Typ[types.Uint16]
 	}
 	return base
+}
+
+func absSlicePtr(ccDec *cc.AbstractDeclarator) (string, []int64) {
+	ptr, lens := "", []int64{}
+	ccptr := ccDec.Pointer
+	for ccptr != nil {
+		ptr += "*"
+		ccptr = ccptr.Pointer
+	}
+	if ccDec.Case == cc.AbstractDeclaratorDecl {
+		ccptr := ccDec.DirectAbstractDeclarator
+		var v int64
+		for ccptr != nil {
+			switch val := ccptr.AssignmentExpression.Value().(type) {
+			case cc.StringValue:
+				v1, _ := strconv.Atoi(string(val))
+				v = int64(v1)
+			case cc.Int64Value:
+				v = int64(val)
+			case cc.UInt64Value:
+				v = int64(val)
+			}
+			lens = append(lens, v)
+			ccptr = ccptr.DirectAbstractDeclarator
+		}
+		slices.Reverse(lens)
+	}
+	return ptr, lens
+}
+
+func decSlicePtr(ccDec *cc.Declarator) (string, []int64) {
+	ptr, lens := "", []int64{}
+	Ptr := ccDec.Pointer
+	for Ptr != nil {
+		ptr += "*"
+		Ptr = Ptr.Pointer
+	}
+	ccptr := ccDec.DirectDeclarator
+	var v int64
+	for ccptr.Case == cc.DirectDeclaratorArr {
+		switch val := ccptr.AssignmentExpression.Value().(type) {
+		case cc.StringValue:
+			v1, _ := strconv.Atoi(string(val))
+			v = int64(v1)
+		case cc.Int64Value:
+			v = int64(val)
+		case cc.UInt64Value:
+			v = int64(val)
+		}
+		lens = append(lens, v)
+		ccptr = ccptr.DirectDeclarator
+	}
+	slices.Reverse(lens)
+	return ptr, lens
 }
 
 func typedefInfo(ccDec cc.Type) (cc.Type, *cc.Declarator, string, []int64) {
