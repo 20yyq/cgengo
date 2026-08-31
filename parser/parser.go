@@ -1,7 +1,7 @@
 // @@
 // @ Author       : Eacher
 // @ Date         : 2026-08-18 15:09:22
-// @ LastEditTime : 2026-08-26 16:11:46
+// @ LastEditTime : 2026-08-29 09:35:55
 // @ LastEditors  : Eacher
 // @ --------------------------------------------------------------------------------<
 // @ Description  : Please edit a descrition about this file at here.
@@ -23,6 +23,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
+	"github.com/spf13/viper"
 	"modernc.org/cc/v4"
 )
 
@@ -32,16 +33,21 @@ func GetCmd(_ *pflag.FlagSet) *cobra.Command {
 		Short: "parser c file",
 		RunE:  parser.running,
 	}
+	parser.prefix = "_"
 	return &parser.cmd
 }
 
 var parser self
 
 type self struct {
-	cmd cobra.Command
+	cmd    cobra.Command
+	prefix string
 }
 
 func (c *self) running(_ *cobra.Command, _ []string) error {
+	if viper.IsSet("parser.funcnameprefix") {
+		parser.prefix = viper.GetString("parser.funcnameprefix")
+	}
 	ast, err := translate.Translate()
 	if err != nil {
 		return err
@@ -144,11 +150,29 @@ func CheckName(idx int, name string) *ast.Ident {
 	return ident
 }
 
-func findBaseType(ccDec cc.Type) *types.Basic {
+func baseSlicePtr(ccDec cc.Type) (*types.Basic, cc.Type, string, []int64) {
+	ptr, lens := "", []int64{}
+	if ccDec.Kind() == cc.Array {
+		ccptr := ccDec.(*cc.ArrayType)
+		for ccptr != nil {
+			lens = append(lens, ccptr.Len())
+			ccDec = ccptr.Elem()
+			ccptr, _ = ccDec.(*cc.ArrayType)
+		}
+	}
+	if ccDec.Kind() == cc.Ptr {
+		ccptr := ccDec.(*cc.PointerType)
+		for ccptr != nil {
+			ptr += "*"
+			ccDec = ccptr.Elem()
+			ccptr, _ = ccDec.(*cc.PointerType)
+		}
+	}
+
 	base := types.Typ[types.Invalid]
 	switch ccDec.Kind() {
-	case cc.Struct, cc.Union, cc.Enum, cc.Array, cc.Function, cc.Void, cc.Ptr:
-		return nil
+	case cc.Struct, cc.Union, cc.Enum, cc.Function, cc.Void:
+		return nil, ccDec, ptr, lens
 	case cc.BFloat16: // __bf16
 	case cc.Bool: // _Bool
 		base = types.Typ[types.Bool]
@@ -218,7 +242,7 @@ func findBaseType(ccDec cc.Type) *types.Basic {
 	case cc.UShort: // unsigned short
 		base = types.Typ[types.Uint16]
 	}
-	return base
+	return base, ccDec, ptr, lens
 }
 
 func absSlicePtr(ccDec *cc.AbstractDeclarator) (string, []int64) {
@@ -259,6 +283,10 @@ func decSlicePtr(ccDec *cc.Declarator) (string, []int64) {
 	ccptr := ccDec.DirectDeclarator
 	var v int64
 	for ccptr.Case == cc.DirectDeclaratorArr {
+		if ccptr.AssignmentExpression == nil {
+			ptr += "*"
+			break
+		}
 		switch val := ccptr.AssignmentExpression.Value().(type) {
 		case cc.StringValue:
 			v1, _ := strconv.Atoi(string(val))
@@ -273,57 +301,6 @@ func decSlicePtr(ccDec *cc.Declarator) (string, []int64) {
 	}
 	slices.Reverse(lens)
 	return ptr, lens
-}
-
-func typedefInfo(ccDec cc.Type) (cc.Type, *cc.Declarator, string, []int64) {
-	ptr, lens, typedef := "", []int64{}, ccDec.Typedef()
-	name := typedef.Name()
-	if ccDec.Kind() == cc.Array {
-		ccptr := ccDec.(*cc.ArrayType)
-		for ccptr != nil {
-			lens = append(lens, ccptr.Len())
-			ccDec = ccptr.Elem()
-			if ccptr.Elem().Typedef() != nil && ccptr.Elem().Typedef().Name() != name {
-				typedef = ccptr.Elem().Typedef()
-				break
-			}
-			ccptr, _ = ccDec.(*cc.ArrayType)
-		}
-	}
-	if ccDec.Kind() == cc.Ptr {
-		ccptr := ccDec.(*cc.PointerType)
-		for ccptr != nil {
-			ptr += "*"
-			ccDec = ccptr.Elem()
-			if ccptr.Elem().Typedef() != nil && ccptr.Elem().Typedef().Name() != name {
-				typedef = ccptr.Elem().Typedef()
-				break
-			}
-			ccptr, _ = ccDec.(*cc.PointerType)
-		}
-	}
-	return ccDec, typedef, ptr, lens
-}
-
-func toBaseType(ccDec cc.Type) (string, bool) {
-	base, name, is := findBaseType(ccDec), "", false
-	if base != nil {
-		name, is = base.Name(), true
-	}
-	switch ccDec.Kind() {
-	case cc.Struct:
-		tag := ccDec.(*cc.StructType).Tag()
-		name = tag.SrcStr()
-	case cc.Union:
-		tag := ccDec.(*cc.UnionType).Tag()
-		name = tag.SrcStr()
-	case cc.Enum:
-		tag := ccDec.(*cc.EnumType).Tag()
-		name = tag.SrcStr()
-	case cc.Void:
-		name = "unsafe.Pointer"
-	}
-	return name, is
 }
 
 func checkTypeName(name string) bool {

@@ -1,7 +1,7 @@
 // @@
 // @ Author       : Eacher
 // @ Date         : 2026-08-18 11:37:12
-// @ LastEditTime : 2026-08-26 16:16:59
+// @ LastEditTime : 2026-08-31 08:06:44
 // @ LastEditors  : Eacher
 // @ --------------------------------------------------------------------------------<
 // @ Description  : Please edit a descrition about this file at here.
@@ -15,8 +15,10 @@ import (
 	"fmt"
 	"go/ast"
 	"go/token"
+	"go/types"
 	"log/slog"
 	"strconv"
+	"strings"
 
 	"modernc.org/cc/v4"
 )
@@ -70,47 +72,39 @@ func _init(o *translate.Type, typedef *cc.InitDeclaratorList) *translate.Type {
 }
 
 func _typedef(ptr *translate.Type) *translate.Type {
-	ccDec, _, startN, lens := typedefInfo(ptr.CCInit.Type())
-	ident, tag := &ast.Ident{Name: startN}, ptr.CCInit.Type().Typedef().NameTok()
-	cname, _ := toBaseType(ccDec)
+	startN, lens := decSlicePtr(ptr.CCInit)
+	cname, spex, ident, tag := "", "", &ast.Ident{Name: startN}, ptr.CCInit.Type().Typedef().NameTok()
 	name, ist := tag.SrcStr(), ptr.CCDec.Type().Typedef() != nil
-	if ist {
-		tag = ptr.CCDec.Type().Typedef().NameTok()
-		cname = tag.SrcStr()
-	}
+	ptr.Name = CheckName(0, name)
 
-	if len(lens) < 1 {
-		ptr.Type = ident
-	}
-	var elt *ast.ArrayType
-	for _, v := range lens {
-		_elt := &ast.ArrayType{Len: &ast.Ident{Name: strconv.Itoa(int(v))}}
-		if ptr.Type == nil {
-			ptr.Type = _elt
-		} else {
-			elt.Elt = _elt
-		}
-		elt = _elt
-	}
-	ptr.Name, ptr.Tok = CheckName(0, name), token.TYPE
-	if elt != nil {
-		elt.Elt = ident
-	}
-	spex := ""
-	switch ccDec.Kind() {
-	case cc.Function:
+	_, ccDec, _, _ := baseSlicePtr(ptr.CCInit.Type())
+	if ccDec.Kind() == cc.Function {
 		ptr.Tok = token.FUNC
-		ptr.Type = nil
-	case cc.Struct:
-		spex = "C.struct_"
-	case cc.Union:
-		spex = "C.union_"
-	case cc.Enum:
-		spex = "C.enum_"
-	case cc.Void:
-		spex, cname = "unsafe.Pointer", ""
-		if len(startN) > 0 {
-			startN = startN[1:]
+	} else {
+		ptr.Type, ptr.Tok = _field2Expr(ident, lens), token.TYPE
+		var base *types.Basic
+		base, ccDec, _, _ = baseSlicePtr(ptr.CCDec.Type())
+		switch ccDec.Kind() {
+		case cc.Struct:
+			tag := ccDec.(*cc.StructType).Tag()
+			spex, cname = "C.struct_", tag.SrcStr()
+		case cc.Union:
+			tag := ccDec.(*cc.UnionType).Tag()
+			spex, cname = "C.union_", tag.SrcStr()
+		case cc.Enum:
+			tag := ccDec.(*cc.EnumType).Tag()
+			spex, cname = "C.enum_", tag.SrcStr()
+		case cc.Void:
+			spex, cname = "unsafe.Pointer", ""
+			if len(startN) > 0 {
+				startN = startN[1:]
+			}
+		default:
+			cname = base.Name()
+		}
+		if ist {
+			tag = ptr.CCDec.Type().Typedef().NameTok()
+			cname = tag.SrcStr()
 		}
 	}
 	mutex.Lock()
@@ -185,7 +179,6 @@ func _makeType(ptr *translate.Type) *translate.Type {
 		obj.Type = translate.Type{Name: CheckName(0, ptr.CCInit.Name()), Tok: token.TYPE, Type: ptr.Name}
 		subtype = &obj.Type
 		obj.Close()
-		// ptr.subtype.name = &ast.Ident{Name: ptr.CCInit.Name()}
 	}
 	mutex.Lock()
 	typedefMaps[name] = ptr
@@ -206,7 +199,7 @@ func Parser(ptr *translate.Type) error {
 		if err != nil {
 			return err
 		}
-		if err = fu.results(); err != nil {
+		if err = fu.results(ptr.CCDec); err != nil {
 			return err
 		}
 		if err = fu.params(); err != nil {
@@ -216,6 +209,7 @@ func Parser(ptr *translate.Type) error {
 			ptr.Tok = token.TYPE
 			return nil
 		}
+		ptr.Name.Name = parser.prefix + ptr.Name.Name
 		if err = fu.body(); err != nil {
 			return err
 		}
@@ -244,42 +238,68 @@ func Parser(ptr *translate.Type) error {
 	return nil
 }
 
-func _field_type(cname string, ccDec cc.Type, typedef *cc.Declarator, startN string, lens []int64, i int) ast.Expr {
-	ident := CheckName(i, cname)
-	switch ccDec.Kind() {
-	case cc.Struct:
-		if !checkTypeName(cname) {
-			name := "C.struct_" + ident.Name
-			if typedef != nil {
-				name = "C." + typedef.Name()
+type Declaration[T cc.DeclarationSpecifiers | cc.StructDeclaration] struct {
+	ccType *T
+	ccDec  cc.Type
+}
+
+func _objectField2Expr[T cc.DeclarationSpecifiers | cc.StructDeclaration](ccType *Declaration[T], startN string, lens []int64, i int) (string, string, string, []int64) {
+	var (
+		ccDec      cc.Type
+		ccTypeSpec *cc.TypeSpecifier
+	)
+	switch ptr := any(ccType).(type) {
+	case *Declaration[cc.DeclarationSpecifiers]:
+		ccDec, ccTypeSpec = ptr.ccDec, ptr.ccType.TypeSpecifier
+		if ccTypeSpec == nil {
+			ccDec = ptr.ccDec
+			slist := ptr.ccType.DeclarationSpecifiers
+			for slist.Case != cc.DeclarationSpecifiersTypeSpec {
+				slist = slist.DeclarationSpecifiers
 			}
-			ident.Name = name
+			ccTypeSpec = slist.TypeSpecifier
 		}
-	case cc.Union:
-		if !checkTypeName(cname) {
-			name := "C.union_" + ident.Name
-			if typedef != nil {
-				name = "C." + typedef.Name()
+	case *Declaration[cc.StructDeclaration]:
+		ccDec, ccTypeSpec = ptr.ccDec, ptr.ccType.SpecifierQualifierList.TypeSpecifier
+		if ccTypeSpec == nil {
+			slist := ptr.ccType.SpecifierQualifierList
+			for slist.Case != cc.SpecifierQualifierListTypeSpec {
+				slist = slist.SpecifierQualifierList
 			}
-			ident.Name = name
-		}
-	case cc.Enum:
-		if !checkTypeName(cname) {
-			name := "C.enum_" + ident.Name
-			if typedef != nil {
-				name = "C." + typedef.Name()
-			}
-			ident.Name = name
-		}
-	case cc.Function:
-		slog.Error("not sud Function", "base", cname, typedef.Name())
-	case cc.Void:
-		if len(startN) > 0 {
-			startN = startN[1:]
+			ccTypeSpec = slist.TypeSpecifier
 		}
 	}
-	ident.Name = startN + ident.Name
 
+	prefix, typedef := "", ""
+	if ccTypeSpec.Case == cc.TypeSpecifierTypeName {
+		startN, lens, typedef = "", []int64{}, ccTypeSpec.Token.SrcStr()
+	} else {
+		switch ccDec.Kind() {
+		case cc.Struct:
+			tag := ccDec.(*cc.StructType).Tag()
+			prefix, typedef = "struct_", tag.SrcStr()
+		case cc.Union:
+			tag := ccDec.(*cc.UnionType).Tag()
+			prefix, typedef = "union_", tag.SrcStr()
+		case cc.Enum:
+			tag := ccDec.(*cc.EnumType).Tag()
+			prefix, typedef = "enum_", tag.SrcStr()
+		case cc.Function:
+			slog.Error("not sud Function")
+		case cc.Void:
+			if len(startN) > 0 {
+				startN = startN[1:]
+			}
+			typedef = "unsafe.Pointer"
+		}
+	}
+	if ccDec.Kind() != cc.Void && !checkTypeName(typedef) {
+		prefix = "C." + prefix
+	}
+	return prefix, typedef, startN, lens
+}
+
+func _field2Expr(ident *ast.Ident, lens []int64) ast.Expr {
 	var elt *ast.ArrayType
 	var expr ast.Expr = ident
 	for k, v := range lens {
@@ -342,15 +362,24 @@ func _struct_union[T cc.StructType | cc.UnionType](ccTypeSpec *cc.TypeSpecifier)
 			}
 		}
 		if field.Type == nil {
-			ccDec, typedef, startN, lens := typedefInfo(ccfield.Type())
-			cname, base := toBaseType(ccDec)
-			if !base && typedef.Name() != "" {
-				cname = typedef.Name()
+			startN, lens := decSlicePtr(ccfield.Declarator())
+			base, ccDec, _startN, _lens := baseSlicePtr(ccfield.Type())
+			ident := &ast.Ident{Name: startN + _startN}
+			if base != nil {
+				ident.Name = ident.Name + base.Name()
+				lens = append(lens, _lens...)
+			} else {
+				st := Declaration[cc.StructDeclaration]{ccType: list.StructDeclaration, ccDec: ccDec}
+				var prefix, typedef string
+				prefix, typedef, startN, lens = _objectField2Expr(&st, startN, lens, i)
+				if _, ok := strings.CutPrefix(prefix, "C."); prefix != "" && !ok {
+					prefix = "C." + prefix
+				}
+				typedef = prefix + typedef
+				ident = CheckName(i, typedef)
+				ident.Name = startN + ident.Name
 			}
-			if ccfield.Type().Typedef() != nil && typedef.Name() == ccfield.Type().Typedef().Name() {
-				startN, lens = "", []int64{}
-			}
-			field.Type = _field_type(cname, ccDec, typedef, startN, lens, i)
+			field.Type = _field2Expr(ident, lens)
 		}
 		list = list.StructDeclarationList
 	}
@@ -418,24 +447,28 @@ func (ptr *_func) init(ccInit *cc.Declarator) error {
 	return nil
 }
 
-func (ptr *_func) results() error {
+func (ptr *_func) results(ccType *cc.DeclarationSpecifiers) error {
 	results, field := ptr._type.Results, &ast.Field{}
 	if ptr.ccType.Result().Kind() != cc.Void {
-		ccDec, typedef, startN, lens := typedefInfo(ptr.ccType.Result())
-		cname, base := toBaseType(ccDec)
-		if !base && typedef.Name() != "" {
-			cname = typedef.Name()
+		startN, lens := "", []int64{}
+		base, ccDec, _startN, _lens := baseSlicePtr(ptr.ccType.Result())
+		var ident *ast.Ident
+		if base != nil {
+			startN += _startN
+			ident = &ast.Ident{Name: startN + base.Name()}
+			lens = append(lens, _lens...)
+		} else {
+			var prefix, typedef string
+			st := Declaration[cc.DeclarationSpecifiers]{ccType: ccType, ccDec: ccDec}
+			prefix, typedef, startN, lens = _objectField2Expr(&st, startN, lens, 0)
+			typedef = prefix + typedef
+			ident = CheckName(0, typedef)
+			ident.Name = startN + ident.Name
 		}
-		if ptr.ccType.Result().Typedef() != nil && typedef.Name() == ptr.ccType.Result().Typedef().Name() {
-			startN, lens = "", []int64{}
+		if ptr.rst = ident.Name; startN != "" {
+			ptr.rst = fmt.Sprintf("(%s)", ptr.rst)
 		}
-		field.Type = _field_type(cname, ccDec, typedef, startN, lens, 0)
-		switch field.Type.(type) {
-		case *ast.Ident:
-			ptr.rst, ptr.rskv.Name = field.Type.(*ast.Ident).Name, "___r0"
-		case *ast.ArrayType:
-
-		}
+		field.Type, ptr.rskv.Name = _field2Expr(ident, lens), "___r0"
 		results.List = append(results.List, field)
 	}
 	results.List = append(results.List, &ast.Field{Type: &ast.Ident{Name: "error"}})
@@ -450,6 +483,15 @@ func (ptr *_func) params() error {
 			break
 		}
 		ident, tptr := CheckName(k, next.Name()), list.ParameterDeclaration.DeclarationSpecifiers.Type()
+		ccTypeSpec := list.ParameterDeclaration.DeclarationSpecifiers.TypeSpecifier
+		if ccTypeSpec == nil {
+			slist := list.ParameterDeclaration.DeclarationSpecifiers
+			for slist.Case != cc.DeclarationSpecifiersTypeSpec {
+				slist = slist.DeclarationSpecifiers
+			}
+			ccTypeSpec = slist.TypeSpecifier
+		}
+
 		if ident.Name == "C" {
 			ident.Name = fmt.Sprintf("C%d", k)
 		}
@@ -457,38 +499,52 @@ func (ptr *_func) params() error {
 		field.Names = append(field.Names, ident)
 
 		var (
-			_startN string
-			lens    []int64
+			oldstartN string
+			oldlens   []int64
+			startN    string
+			lens      []int64
 		)
 		if list.ParameterDeclaration.Case == cc.ParameterDeclarationAbstract {
-			_startN, lens = absSlicePtr(list.ParameterDeclaration.AbstractDeclarator)
+			oldstartN, oldlens = absSlicePtr(list.ParameterDeclaration.AbstractDeclarator)
 		} else {
-			_startN, lens = decSlicePtr(list.ParameterDeclaration.Declarator)
+			oldstartN, oldlens = decSlicePtr(list.ParameterDeclaration.Declarator)
 		}
-
-		ccDec, typedef, _, _ := typedefInfo(tptr)
-		cname, base := toBaseType(ccDec)
-		baseName := cname
-		if tptr.Typedef() != nil && typedef.Name() == tptr.Typedef().Name() {
-			if !base {
-				baseName = typedef.Name()
+		base, ccDec, _startN, _lens := baseSlicePtr(tptr)
+		st := Declaration[cc.DeclarationSpecifiers]{ccType: list.ParameterDeclaration.DeclarationSpecifiers, ccDec: ccDec}
+		var ident1 *ast.Ident
+		var prefix, typedef string
+		if base != nil {
+			ident1 = &ast.Ident{Name: oldstartN + _startN + base.Name()}
+			lens = append(oldlens, _lens...)
+		} else {
+			prefix, typedef, startN, lens = _objectField2Expr(&st, oldstartN, oldlens, k)
+			if ccTypeSpec.Case == cc.TypeSpecifierTypeName {
+				startN, lens = oldstartN, oldlens
 			}
-			cname = baseName
+			typedef = prefix + typedef
+			ident1 = CheckName(k, typedef)
+			ident1.Name = startN + ident1.Name
 		}
-		startN := _startN
+		field.Type = _field2Expr(ident1, lens)
 
-		field.Type = _field_type(baseName, ccDec, typedef, _startN, lens, k)
 		{
-			slice := ""
+			slice, ctype := "", ""
+			prefix, typedef, startN, lens = _objectField2Expr(&st, oldstartN, oldlens, k)
+			if _, ok := strings.CutPrefix(prefix, "C."); ccDec.Kind() != cc.Void && !ok {
+				prefix = "C." + prefix
+			}
+			ctype = prefix + typedef
+			if ccTypeSpec.Case == cc.TypeSpecifierTypeName {
+				startN, lens, ctype = oldstartN, oldlens, ctype
+			} else if base != nil {
+				startN, lens, ctype = oldstartN, oldlens, aliasBasicMaps[ccDec.Kind()]
+			}
 			for _, v := range lens {
 				slice = fmt.Sprintf("%s[%d]", slice, v)
 			}
-			ctype := to_Ctype(ccDec, typedef, &startN)
-			if startN != "" || slice != "" {
+			cname := ident.Name
+			if startN != "" {
 				ctype = fmt.Sprintf("(%s%s%s)", slice, startN, ctype)
-			}
-			cname = ident.Name
-			if next.Type().Kind() == cc.Ptr {
 				cname = fmt.Sprintf("unsafe.Pointer(%s)", cname)
 			}
 			ptr.rsv = fmt.Sprintf("%s%s(%s), ", ptr.rsv, ctype, cname)
@@ -501,7 +557,11 @@ func (ptr *_func) params() error {
 
 func (ptr *_func) body() error {
 	if ptr.rst != "" {
-		ptr.rst = fmt.Sprintf("%s(%s), ", ptr.rst, ptr.rskv.Name)
+		fmtstr := "%s(%s), "
+		if ptr.rst[0] == '(' {
+			fmtstr = "%s(unsafe.Pointer(%s)), "
+		}
+		ptr.rst = fmt.Sprintf(fmtstr, ptr.rst, ptr.rskv.Name)
 		ptr.rskv.Name = ptr.rskv.Name + " :="
 	}
 	if len(ptr.rsv) > 2 {
@@ -513,36 +573,4 @@ func (ptr *_func) body() error {
 	rs.Results = append(rs.Results, &ast.Ident{Name: fmt.Sprintf("%s nil", ptr.rst)})
 	ptr._body.List = append(ptr._body.List, &ast.ExprStmt{X: &ptr.rskv}, rs)
 	return nil
-}
-
-func to_Ctype(ccDec cc.Type, typedef *cc.Declarator, startN *string) string {
-	cname := ""
-	if typedef != nil {
-		tag := typedef.NameTok()
-		cname = "C." + tag.SrcStr()
-		return cname
-	}
-
-	base := findBaseType(ccDec)
-	if base != nil {
-		cname = aliasBasicMaps[ccDec.Kind()]
-		return cname
-	}
-	switch ccDec.Kind() {
-	case cc.Struct:
-		tag := ccDec.(*cc.StructType).Tag()
-		cname = "C.struct_" + tag.SrcStr()
-	case cc.Union:
-		tag := ccDec.(*cc.UnionType).Tag()
-		cname = "C.union_" + tag.SrcStr()
-	case cc.Enum:
-		tag := ccDec.(*cc.EnumType).Tag()
-		cname = "C.enum_" + tag.SrcStr()
-	case cc.Void:
-		cname = "unsafe.Pointer"
-		if len(*startN) > 0 {
-			*startN = (*startN)[1:]
-		}
-	}
-	return cname
 }

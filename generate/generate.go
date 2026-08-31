@@ -1,7 +1,7 @@
 // @@
 // @ Author       : Eacher
 // @ Date         : 2026-08-17 15:14:28
-// @ LastEditTime : 2026-08-25 09:07:27
+// @ LastEditTime : 2026-08-29 09:23:57
 // @ LastEditors  : Eacher
 // @ --------------------------------------------------------------------------------<
 // @ Description  : Please edit a descrition about this file at here.
@@ -257,4 +257,5 @@ import "C"
 {{end -}}
 
 import "unsafe"
+var _ unsafe.Pointer
 `
