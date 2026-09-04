@@ -1,7 +1,7 @@
 // @@
 // @ Author       : Eacher
 // @ Date         : 2026-08-18 11:37:12
-// @ LastEditTime : 2026-08-31 08:06:44
+// @ LastEditTime : 2026-09-04 16:06:10
 // @ LastEditors  : Eacher
 // @ --------------------------------------------------------------------------------<
 // @ Description  : Please edit a descrition about this file at here.
@@ -41,7 +41,14 @@ func _init(o *translate.Type, typedef *cc.InitDeclaratorList) *translate.Type {
 			mutex.Lock()
 			defer mutex.Unlock()
 			if v, ok := typedefMaps[o.Name.Name]; ok {
-				slog.Error("double func", "name", o.Name.Name, "cname", v.Type.(*ast.Ident).Name)
+				switch ptr := v.Type.(type) {
+				case *ast.Ident:
+					slog.Error("double typedef", "name", o.Name.Name, "cname", ptr.Name)
+				case *ast.FuncType:
+					slog.Error("double typedef", "name", o.Name.Name, "cnamefunc")
+				default:
+					slog.Error("double typedef", "name", o.Name.Name, "cname default")
+				}
 				return nil
 			}
 			typedefMaps[o.Name.Name] = o
@@ -110,7 +117,14 @@ func _typedef(ptr *translate.Type) *translate.Type {
 	mutex.Lock()
 	defer mutex.Unlock()
 	if v, ok := typedefMaps[name]; ok {
-		slog.Error("double typedef", "name", name, "cname", v.Type.(*ast.Ident).Name)
+		switch ptr := v.Type.(type) {
+		case *ast.Ident:
+			slog.Error("double typedef", "name", name, "cname", ptr.Name)
+		case *ast.FuncType:
+			slog.Error("double typedef", "name", name, "cnamefunc")
+		default:
+			slog.Error("double typedef", "name", name, "cname default")
+		}
 		return nil
 	}
 	typedefMaps[name] = ptr
@@ -362,16 +376,16 @@ func _struct_union[T cc.StructType | cc.UnionType](ccTypeSpec *cc.TypeSpecifier)
 			}
 		}
 		if field.Type == nil {
-			startN, lens := decSlicePtr(ccfield.Declarator())
+			startN, lens := decSlicePtr(list.StructDeclaration.StructDeclaratorList.StructDeclarator.Declarator)
 			base, ccDec, _startN, _lens := baseSlicePtr(ccfield.Type())
-			ident := &ast.Ident{Name: startN + _startN}
+
+			ident := &ast.Ident{Name: ""}
 			if base != nil {
-				ident.Name = ident.Name + base.Name()
-				lens = append(lens, _lens...)
+				ident.Name = _startN + base.Name()
+				lens = _lens
 			} else {
 				st := Declaration[cc.StructDeclaration]{ccType: list.StructDeclaration, ccDec: ccDec}
-				var prefix, typedef string
-				prefix, typedef, startN, lens = _objectField2Expr(&st, startN, lens, i)
+				prefix, typedef, _, _ := _objectField2Expr(&st, _startN, _lens, i)
 				if _, ok := strings.CutPrefix(prefix, "C."); prefix != "" && !ok {
 					prefix = "C." + prefix
 				}
@@ -461,6 +475,9 @@ func (ptr *_func) results(ccType *cc.DeclarationSpecifiers) error {
 			var prefix, typedef string
 			st := Declaration[cc.DeclarationSpecifiers]{ccType: ccType, ccDec: ccDec}
 			prefix, typedef, startN, lens = _objectField2Expr(&st, startN, lens, 0)
+			if _, ok := strings.CutPrefix(prefix, "C."); !ok {
+				prefix = ""
+			}
 			typedef = prefix + typedef
 			ident = CheckName(0, typedef)
 			ident.Name = startN + ident.Name
@@ -521,6 +538,9 @@ func (ptr *_func) params() error {
 			if ccTypeSpec.Case == cc.TypeSpecifierTypeName {
 				startN, lens = oldstartN, oldlens
 			}
+			if _, ok := strings.CutPrefix(prefix, "C."); !ok {
+				prefix = ""
+			}
 			typedef = prefix + typedef
 			ident1 = CheckName(k, typedef)
 			ident1.Name = startN + ident1.Name
@@ -543,7 +563,7 @@ func (ptr *_func) params() error {
 				slice = fmt.Sprintf("%s[%d]", slice, v)
 			}
 			cname := ident.Name
-			if startN != "" {
+			if startN != "" || _startN != "" {
 				ctype = fmt.Sprintf("(%s%s%s)", slice, startN, ctype)
 				cname = fmt.Sprintf("unsafe.Pointer(%s)", cname)
 			}

@@ -1,7 +1,7 @@
 // @@
 // @ Author       : Eacher
 // @ Date         : 2026-08-17 15:14:28
-// @ LastEditTime : 2026-08-29 09:23:57
+// @ LastEditTime : 2026-09-04 16:20:32
 // @ LastEditors  : Eacher
 // @ --------------------------------------------------------------------------------<
 // @ Description  : Please edit a descrition about this file at here.
@@ -249,9 +249,10 @@ package {{.Name}}
 
 {{if .Cgo -}}
 /*{{range .CgoFlags}}
-{{ . }} {{end}}
+{{ . }} {{- end}}
 
-{{range .Include}}#include "{{ . }}" {{end}}
+{{range .Include}}
+#include "{{ . }}" {{- end}}
 */
 import "C"
 {{end -}}

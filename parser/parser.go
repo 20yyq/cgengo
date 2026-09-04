@@ -1,7 +1,7 @@
 // @@
 // @ Author       : Eacher
 // @ Date         : 2026-08-18 15:09:22
-// @ LastEditTime : 2026-08-29 09:35:55
+// @ LastEditTime : 2026-09-04 15:12:58
 // @ LastEditors  : Eacher
 // @ --------------------------------------------------------------------------------<
 // @ Description  : Please edit a descrition about this file at here.
@@ -152,20 +152,25 @@ func CheckName(idx int, name string) *ast.Ident {
 
 func baseSlicePtr(ccDec cc.Type) (*types.Basic, cc.Type, string, []int64) {
 	ptr, lens := "", []int64{}
-	if ccDec.Kind() == cc.Array {
-		ccptr := ccDec.(*cc.ArrayType)
-		for ccptr != nil {
-			lens = append(lens, ccptr.Len())
-			ccDec = ccptr.Elem()
-			ccptr, _ = ccDec.(*cc.ArrayType)
-		}
-	}
-	if ccDec.Kind() == cc.Ptr {
-		ccptr := ccDec.(*cc.PointerType)
-		for ccptr != nil {
-			ptr += "*"
-			ccDec = ccptr.Elem()
-			ccptr, _ = ccDec.(*cc.PointerType)
+End:
+	for {
+		switch ccDec.Kind() {
+		case cc.Array:
+			ccptr := ccDec.(*cc.ArrayType)
+			for ccptr != nil {
+				lens = append(lens, ccptr.Len())
+				ccDec = ccptr.Elem()
+				ccptr, _ = ccDec.(*cc.ArrayType)
+			}
+		case cc.Ptr:
+			ccptr := ccDec.(*cc.PointerType)
+			for ccptr != nil {
+				ptr += "*"
+				ccDec = ccptr.Elem()
+				ccptr, _ = ccDec.(*cc.PointerType)
+			}
+		default:
+			break End
 		}
 	}
 
@@ -247,6 +252,9 @@ func baseSlicePtr(ccDec cc.Type) (*types.Basic, cc.Type, string, []int64) {
 
 func absSlicePtr(ccDec *cc.AbstractDeclarator) (string, []int64) {
 	ptr, lens := "", []int64{}
+	if ccDec == nil {
+		return ptr, lens
+	}
 	ccptr := ccDec.Pointer
 	for ccptr != nil {
 		ptr += "*"
@@ -256,6 +264,10 @@ func absSlicePtr(ccDec *cc.AbstractDeclarator) (string, []int64) {
 		ccptr := ccDec.DirectAbstractDeclarator
 		var v int64
 		for ccptr != nil {
+			if ccptr.AssignmentExpression == nil {
+				ptr += "*"
+				break
+			}
 			switch val := ccptr.AssignmentExpression.Value().(type) {
 			case cc.StringValue:
 				v1, _ := strconv.Atoi(string(val))

@@ -1,7 +1,7 @@
 // @@
 // @ Author       : Eacher
 // @ Date         : 2026-08-18 11:42:52
-// @ LastEditTime : 2026-08-21 16:47:43
+// @ LastEditTime : 2026-09-04 17:36:02
 // @ LastEditors  : Eacher
 // @ --------------------------------------------------------------------------------<
 // @ Description  : Please edit a descrition about this file at here.
@@ -51,6 +51,7 @@ type self struct {
 	once       sync.Once
 	sources    []cc.Source
 	parserFile []string
+	pragmaonce map[string]struct{}
 }
 
 func (c *self) init() error {
@@ -62,8 +63,15 @@ func (c *self) init() error {
 			shutdown.Panic(errors.New("cc config err:" + err.Error()))
 			return err
 		}
+		c.pragmaonce = map[string]struct{}{}
 		c.cccfg.SysIncludePaths = viper.GetStringSlice("parser.sysincludepaths")
 		c.cccfg.IncludePaths = viper.GetStringSlice("parser.includepaths")
+		c.cccfg.PragmaHandler = func(tk []cc.Token) error {
+			if len(tk) > 0 {
+				return c.pragmaHandler(&tk[0])
+			}
+			return nil
+		}
 		c.parserFile = viper.GetStringSlice("parser.sourcesfiles")
 		fmt.Println("translate", viper.AllKeys(), c.cccfg.SysIncludePaths, c.cccfg.IncludePaths)
 
@@ -83,6 +91,17 @@ func (c *self) init() error {
 
 func (c *self) running(_ *cobra.Command, _ []string) error {
 	return c.init()
+}
+
+func (c *self) pragmaHandler(ptr *cc.Token) error {
+	if ptr.SrcStr() != "once" {
+		return fmt.Errorf("not '#pragma once'")
+	}
+	if _, ok := c.pragmaonce[ptr.String()]; ok {
+		return cc.SkipSource
+	}
+	c.pragmaonce[ptr.String()] = struct{}{}
+	return nil
 }
 
 type Type struct {
